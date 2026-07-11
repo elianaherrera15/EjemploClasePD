@@ -1,0 +1,1695 @@
+	-- ============================================================================
+--  S3 · Transacciones — Script de Clase
+--  Bases de Datos Avanzadas · Universidad Distrital
+--  Ejecutar en orden, sección por sección en pgAdmin
+-- ============================================================================
+--  Orden de ejecución:
+--    PARTE 0 → PARTE 1 → PARTE 2 → PARTE 3 → PARTE 4 → PARTE 5 → PARTE 6
+-- ============================================================================
+
+
+-- ============================================================================
+--  PARTE 0 · Limpieza y creación de tablas
+-- ============================================================================
+
+-- Limpiar objetos previos (si existen)
+DROP PROCEDURE IF EXISTS pr_procesar_pedido(INT, INT);
+DROP FUNCTION  IF EXISTS fn_procesar_pedido(INT, INT);
+DROP TABLE IF EXISTS pagos    CASCADE;
+DROP TABLE IF EXISTS pedidos  CASCADE;
+DROP TABLE IF EXISTS productos CASCADE;
+
+-- Tabla de productos (con constraint: stock nunca negativo → propiedad C de ACID)
+CREATE TABLE productos (
+    id      INT  PRIMARY KEY,
+    nombre  TEXT NOT NULL,
+    stock   INT  NOT NULL CHECK (stock >= 0),   -- <-- garantía de Consistencia
+    precio  NUMERIC(10,2) NOT NULL CHECK (precio > 0)
+);
+
+-- Tabla de pedidos
+CREATE TABLE pedidos (
+    id        SERIAL PRIMARY KEY,
+    prod_id   INT  NOT NULL REFERENCES productos(id),
+    cantidad  INT  NOT NULL CHECK (cantidad > 0),
+    total     NUMERIC(10,2) NOT NULL,
+    fecha     TIMESTAMP DEFAULT NOW()
+);
+
+-- Tabla de pagos
+CREATE TABLE pagos (
+    id         SERIAL PRIMARY KEY,
+    pedido_id  INT  NOT NULL REFERENCES pedidos(id),
+    monto      NUMERIC(10,2) NOT NULL,
+    estado     TEXT NOT NULL DEFAULT 'PENDIENTE'
+);
+
+-- Verificar estructura
+SELECT table_name, column_name, data_type
+FROM information_schema.columns
+WHERE table_name IN ('productos','pedidos','pagos')
+ORDER BY table_name, ordinal_position;
+
+
+-- ============================================================================
+--  PARTE 1 · Datos de prueba
+-- ============================================================================
+
+INSERT INTO productos (id, nombre, stock, precio) VALUES
+    (1, 'Laptop HP',      5, 3500.00),
+    (2, 'Mouse inalambr.', 20,   85.00),
+    (3, 'Teclado mecanico', 8,  320.00);
+
+-- Ver estado inicial
+SELECT id, nombre, stock, precio FROM productos;
+
+
+-- ============================================================================
+--  PARTE 2 · PROCEDURE — pr_procesar_pedido
+--            El COMMIT y ROLLBACK viven DENTRO del procedure
+-- ============================================================================
+
+CREATE OR REPLACE PROCEDURE pr_procesar_pedido(p_prod INT, p_cant INT)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_stock   INT;
+    v_precio  NUMERIC;
+    v_pedido  INT;
+BEGIN
+    -- Paso 1: Leer el producto y BLOQUEARLO con FOR UPDATE
+    --         Evita que dos sesiones compren el mismo stock a la vez
+    SELECT stock, precio
+      INTO v_stock, v_precio
+      FROM productos
+     WHERE id = p_prod
+       FOR UPDATE;                          -- bloqueo a nivel de fila (I de ACID)
+
+    -- Paso 2: Validar que hay stock suficiente
+    IF v_stock < p_cant THEN
+        RAISE EXCEPTION 'Stock insuficiente: hay % unidades disponibles', v_stock;
+    END IF;
+
+    -- Paso 3: Registrar el pedido
+    INSERT INTO pedidos (prod_id, cantidad, total)
+         VALUES (p_prod, p_cant, v_precio * p_cant)
+      RETURNING id INTO v_pedido;
+
+    -- Paso 4: Descontar del inventario
+    UPDATE productos
+       SET stock = stock - p_cant
+     WHERE id = p_prod;
+
+    -- Paso 5: Registrar el pago como pendiente
+    INSERT INTO pagos (pedido_id, monto, estado)
+         VALUES (v_pedido, v_precio * p_cant, 'PENDIENTE');
+
+    -- COMMIT explícito: confirma los 5 pasos juntos (A de ACID)
+    COMMIT;
+
+    RAISE NOTICE 'Pedido #% creado exitosamente por $%', v_pedido, v_precio * p_cant;
+
+EXCEPTION
+    WHEN OTHERS THEN
+        -- ROLLBACK explícito: deshace TODO si cualquier paso falla
+        ROLLBACK;
+        -- Re-lanza el error para que el llamador lo vea
+        RAISE;
+END;
+$$;
+
+
+-- ============================================================================
+--  PARTE 3 · Probar el PROCEDURE
+-- ============================================================================
+
+-- ── 3A. Caso exitoso: hay stock ─────────────────────────────────────────────
+CALL pr_procesar_pedido(1, 2);   -- pedir 2 Laptops (hay 5)
+
+-- Verificar los 3 cambios que ocurrieron juntos:
+SELECT 'pedidos' AS tabla, id::TEXT, cantidad::TEXT AS detalle, total::TEXT AS valor FROM pedidos
+UNION ALL
+SELECT 'pagos',   id::TEXT, estado,                             monto::TEXT           FROM pagos;
+
+SELECT id, nombre, stock AS stock_actual FROM productos;
+-- stock de Laptop debe ser 3 (era 5 - 2)
+
+
+-- ── 3B. Caso de error: sin stock suficiente ──────────────────────────────────
+-- Intentar pedir 99 Laptops (solo hay 3)
+CALL pr_procesar_pedido(1, 99);
+-- Esperamos: ERROR: Stock insuficiente: hay 3 unidades disponibles
+
+-- Verificar que NADA cambió (ROLLBACK funcionó):
+SELECT id, nombre, stock FROM productos WHERE id = 1;  -- sigue siendo 3
+SELECT COUNT(*) AS total_pedidos FROM pedidos;         -- sigue siendo 1
+SELECT COUNT(*) AS total_pagos   FROM pagos;           -- sigue siendo 1
+
+
+-- ── 3C. Probar violación del CHECK (stock >= 0) ──────────────────────────────
+-- Intentar pedir exactamente el stock disponible + 1
+CALL pr_procesar_pedido(1, 4);   -- hay 3, pedimos 4 → ROLLBACK
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+holaaaaaa
+jajajajaja
+jejejejeje
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                 -- ============================================================================
+--  PARTE 4 · FUNCTION — fn_procesar_pedido
+--            NO tiene COMMIT propio.
+--            El EXCEPTION usa un savepoint implícito y retorna texto de error.
+--            El LLAMADOR controla BEGIN / COMMIT.
+-- ============================================================================
+
+CREATE OR REPLACE FUNCTION fn_procesar_pedido(p_prod INT, p_cant INT)
+RETURNS TEXT
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_stock   INT;
+    v_precio  NUMERIC;
+    v_pedido  INT;
+BEGIN
+    -- Paso 1: Leer y bloquear el producto
+    SELECT stock, precio
+      INTO v_stock, v_precio
+      FROM productos
+     WHERE id = p_prod
+       FOR UPDATE;
+
+    -- Paso 2: Validar stock
+    IF v_stock < p_cant THEN
+        RAISE EXCEPTION 'Stock insuficiente: hay % unidades disponibles', v_stock;
+    END IF;
+
+    -- Paso 3: Registrar el pedido
+    INSERT INTO pedidos (prod_id, cantidad, total)
+         VALUES (p_prod, p_cant, v_precio * p_cant)
+      RETURNING id INTO v_pedido;
+
+    -- Paso 4: Descontar inventario
+    UPDATE productos
+       SET stock = stock - p_cant
+     WHERE id = p_prod;
+
+    -- Paso 5: Registrar pago
+    INSERT INTO pagos (pedido_id, monto, estado)
+         VALUES (v_pedido, v_precio * p_cant, 'PENDIENTE');
+
+    RETURN 'OK: pedido #' || v_pedido || ' por $' || (v_precio * p_cant);
+    -- NOTA: NO hay COMMIT aquí. El llamador lo emite.
+
+EXCEPTION
+    WHEN OTHERS THEN
+        -- Savepoint implícito: PostgreSQL revierte SOLO los cambios de
+        -- esta función. La transacción del LLAMADOR sigue activa.
+        RETURN 'ERROR: ' || SQLERRM;
+END;
+$$;
+
+
+-- ============================================================================
+--  PARTE 5 · Probar la FUNCTION con BEGIN / COMMIT del llamador
+-- ============================================================================
+
+-- Limpiar datos de la PARTE 3 para empezar limpio
+TRUNCATE pagos, pedidos RESTART IDENTITY;
+UPDATE productos SET stock = 5 WHERE id = 1;
+
+-- ── 5A. Llamada simple (autocommit — PostgreSQL hace COMMIT automático) ──────
+SELECT fn_procesar_pedido(1, 2);
+-- Retorna: 'OK: pedido #1 por $7000.00'
+
+-- Verificar
+SELECT id, nombre, stock FROM productos WHERE id = 1;  -- stock = 3
+
+
+-- ── 5B. El llamador controla la transacción explícitamente ───────────────────
+BEGIN;                                   -- el llamador abre la transacción
+
+    SELECT fn_procesar_pedido(1, 1);     -- pedir 1 Laptop más (hay 3)
+    -- Retorna: 'OK: pedido #2 por $3500.00'
+
+    -- Aquí podríamos hacer más operaciones dentro de la misma transacción
+    -- INSERT INTO otra_tabla ...
+
+COMMIT;                                  -- el llamador confirma todo junto
+
+-- Verificar
+SELECT id, nombre, stock FROM productos WHERE id = 1;  -- stock = 2
+
+
+-- ── 5C. El llamador decide hacer ROLLBACK de todo ────────────────────────────
+BEGIN;
+
+    SELECT fn_procesar_pedido(1, 1);     -- pedir 1 Laptop más (hay 2)
+    -- Retorna: 'OK: pedido #3 ...'
+    -- Pero el llamador cambia de opinión:
+
+ROLLBACK;                                -- deshace TODO, incluyendo el pedido
+
+-- Verificar que NADA cambió
+SELECT id, nombre, stock FROM productos WHERE id = 1;  -- sigue siendo 2
+SELECT COUNT(*) FROM pedidos;                          -- sigue siendo 2
+
+
+-- ── 5D. Caso error: EXCEPTION retorna texto, transacción del llamador sigue ──
+BEGIN;
+
+    SELECT fn_procesar_pedido(1, 99);    -- sin stock suficiente
+    -- Retorna: 'ERROR: Stock insuficiente: hay 2 unidades disponibles'
+    -- La transacción del llamador SIGUE ACTIVA (savepoint implícito)
+
+    -- El llamador puede seguir haciendo operaciones normales:
+    SELECT fn_procesar_pedido(2, 3);     -- pedir 3 Mouse (hay 20)
+    -- Retorna: 'OK: pedido #3 ...'
+
+COMMIT;                                  -- solo el pedido de Mouse se confirma
+
+-- Verificar
+SELECT id, nombre, stock FROM productos WHERE id IN (1,2);
+-- Laptop: 2 (sin cambios)   Mouse: 17 (se descontaron 3)
+
+
+-- ============================================================================
+--  PARTE 6 · Comparativa final PROCEDURE vs FUNCTION
+-- ============================================================================
+
+-- Estado actual de todas las tablas
+SELECT '=== PRODUCTOS ===' AS info;
+SELECT id, nombre, stock, precio FROM productos ORDER BY id;
+
+SELECT '=== PEDIDOS ===' AS info;
+SELECT p.id, pr.nombre, p.cantidad, p.total, p.fecha
+  FROM pedidos p
+  JOIN productos pr ON pr.id = p.prod_id
+ ORDER BY p.id;
+
+SELECT '=== PAGOS ===' AS info;
+SELECT pg.id, pd.id AS pedido_id, pg.monto, pg.estado
+  FROM pagos pg
+  JOIN pedidos pd ON pd.id = pg.pedido_id
+ ORDER BY pg.id;
+
+/*
+============================================================================
+  RESUMEN: PROCEDURE vs FUNCTION
+============================================================================
+
+  PROCEDURE (pr_procesar_pedido)          FUNCTION (fn_procesar_pedido)
+  ─────────────────────────────────────   ────────────────────────────────────
+  COMMIT/ROLLBACK propios                 NO tiene COMMIT/ROLLBACK propios
+  No retorna valor directamente           Retorna TEXT (resultado o error)
+  Se llama con: CALL pr_nombre()          Se llama con: SELECT fn_nombre()
+  EXCEPTION → ROLLBACK completo           EXCEPTION → savepoint implícito
+                + RAISE al llamador                    transacción sigue activa
+  El llamador no necesita BEGIN           El llamador puede usar BEGIN/COMMIT
+                                          para agrupar con otras operaciones
+
+  Usar cuando:                            Usar cuando:
+    Gestionar ciclo completo de la TX       Calcular/retornar un valor
+    No depender del llamador                Encapsular lógica dentro de una
+                                            TX mayor del llamador
+============================================================================
+*/
+
+
+-- ============================================================================
+--  PARTE 7 · SAVEPOINT — Rollback parcial dentro de una transacción
+--
+--  Caso de uso: procesar un pedido donde el paso de pago puede fallar
+--  (sistema de pagos caído, cuenta bloqueada, etc.) sin tener que cancelar
+--  todo el pedido. Queremos guardar el pedido y el descuento de stock,
+--  pero si el pago falla, marcamos el pedido como 'SIN_PAGO' en lugar
+--  de hacer ROLLBACK de toda la operación.
+-- ============================================================================
+
+-- Agregar columna estado_pago a pedidos para este ejemplo
+ALTER TABLE pedidos ADD COLUMN IF NOT EXISTS estado_pago TEXT DEFAULT 'CON_PAGO';
+
+-- Resetear datos para la demo
+TRUNCATE pagos, pedidos RESTART IDENTITY;
+UPDATE productos SET stock = 5 WHERE id = 1;
+
+-- ── 7A. SAVEPOINT manual a nivel SQL (sin procedure) ─────────────────────────
+--  Muestra el concepto puro: crear punto de control, fallar, volver al punto
+
+BEGIN;
+
+    -- Paso 1: crear el pedido
+    INSERT INTO pedidos (prod_id, cantidad, total)
+         VALUES (1, 2, 7000.00);                    -- pedido #1
+
+    -- Paso 2: descontar stock
+    UPDATE productos SET stock = stock - 2 WHERE id = 1;
+
+    SAVEPOINT sp_pago;                              -- punto de control antes del pago
+
+    -- Paso 3: intentar registrar el pago
+    INSERT INTO pagos (pedido_id, monto, estado)
+         VALUES (1, 7000.00, 'PENDIENTE');
+
+    -- ¿Qué hay en la BD en este momento (antes de COMMIT)?
+    SELECT 'pedidos'  AS tabla, id::TEXT, total::TEXT AS valor FROM pedidos
+    UNION ALL
+    SELECT 'pagos', id::TEXT, monto::TEXT FROM pagos;
+
+    -- Simular: el sistema de pagos devuelve error; deshacemos SOLO el pago
+    ROLLBACK TO SAVEPOINT sp_pago;
+
+    -- El pedido y el descuento de stock SIGUEN EXISTIENDO
+    -- (solo se deshizo lo que vino después del SAVEPOINT)
+    UPDATE pedidos SET estado_pago = 'SIN_PAGO' WHERE id = 1;
+
+COMMIT;
+
+-- Verificar resultado final
+SELECT p.id, pr.nombre, p.cantidad, p.total, p.estado_pago
+  FROM pedidos p JOIN productos pr ON pr.id = p.prod_id;
+-- Pedido existe con estado_pago = 'SIN_PAGO'
+
+SELECT COUNT(*) AS total_pagos FROM pagos;
+-- 0 pagos — el INSERT de pagos fue revertido con ROLLBACK TO SAVEPOINT
+
+SELECT stock FROM productos WHERE id = 1;
+-- 3 — el descuento de stock SÍ quedó confirmado
+
+
+-- ── 7B. PROCEDURE con SAVEPOINT ──────────────────────────────────────────────
+--  Misma lógica pero encapsulada en un PROCEDURE reutilizable.
+--  Parámetro p_simular_fallo_pago = TRUE para probar el camino de error.
+
+CREATE OR REPLACE PROCEDURE pr_procesar_pedido_sp(
+    p_prod              INT,
+    p_cant              INT,
+    p_simular_fallo_pago BOOLEAN DEFAULT FALSE
+)
+LANGUAGE plpgsql AS $$
+DECLARE
+    v_stock   INT;
+    v_precio  NUMERIC;
+    v_pedido  INT;
+BEGIN
+    -- Paso 1: leer y bloquear el producto
+    SELECT stock, precio
+      INTO v_stock, v_precio
+      FROM productos
+     WHERE id = p_prod
+       FOR UPDATE;
+
+    -- Paso 2: validar stock
+    IF v_stock < p_cant THEN
+        RAISE EXCEPTION 'Stock insuficiente: hay % unidades', v_stock;
+    END IF;
+
+    -- Paso 3: crear el pedido
+    INSERT INTO pedidos (prod_id, cantidad, total, estado_pago)
+         VALUES (p_prod, p_cant, v_precio * p_cant, 'CON_PAGO')
+      RETURNING id INTO v_pedido;
+
+    -- Paso 4: descontar inventario
+    UPDATE productos
+       SET stock = stock - p_cant
+     WHERE id = p_prod;
+
+    -- ── SAVEPOINT antes del paso de pago ────────────────────────────────────
+    SAVEPOINT sp_pago;
+
+    BEGIN
+        -- Paso 5a: intentar registrar el pago
+        IF p_simular_fallo_pago THEN
+            -- Simulamos que el sistema de pagos está caído
+            RAISE EXCEPTION 'Servicio de pagos no disponible';
+        END IF;
+
+        INSERT INTO pagos (pedido_id, monto, estado)
+             VALUES (v_pedido, v_precio * p_cant, 'PENDIENTE');
+
+        RAISE NOTICE 'Pedido #% creado CON pago registrado ($%)', v_pedido, v_precio * p_cant;
+
+    EXCEPTION
+        WHEN OTHERS THEN
+            -- El pago falló: revertir SOLO desde el savepoint
+            ROLLBACK TO SAVEPOINT sp_pago;
+
+            -- Paso 5b: marcar pedido como sin pago en lugar de cancelar todo
+            UPDATE pedidos
+               SET estado_pago = 'SIN_PAGO'
+             WHERE id = v_pedido;
+
+            RAISE NOTICE 'Pedido #% creado SIN pago (fallo: %). Requiere cobro posterior.',
+                          v_pedido, SQLERRM;
+    END;
+
+    -- COMMIT confirma pedido + stock (con o sin pago, según lo que ocurrió)
+    COMMIT;
+
+EXCEPTION
+    WHEN OTHERS THEN
+        -- Error en pasos 1-4 (los pasos críticos): deshacer TODO
+        ROLLBACK;
+        RAISE;
+END;
+$$;
+
+
+-- ── 7C. Probar pr_procesar_pedido_sp ─────────────────────────────────────────
+
+-- Resetear para la demo
+TRUNCATE pagos, pedidos RESTART IDENTITY;
+UPDATE productos SET stock = 5 WHERE id = 1;
+
+-- Caso 1: flujo normal, pago exitoso
+CALL pr_procesar_pedido_sp(1, 2, FALSE);
+-- NOTICE: Pedido #1 creado CON pago registrado ($7000.00)
+
+SELECT p.id, p.cantidad, p.total, p.estado_pago,
+       pg.monto, pg.estado AS estado_pago_tabla
+  FROM pedidos p
+  LEFT JOIN pagos pg ON pg.pedido_id = p.id;
+-- pedido #1: estado_pago = 'CON_PAGO', hay 1 fila en pagos
+
+SELECT stock FROM productos WHERE id = 1;  -- 3
+
+
+-- Caso 2: pago falla, pero el pedido y el descuento de stock se conservan
+CALL pr_procesar_pedido_sp(1, 1, TRUE);
+-- NOTICE: Pedido #2 creado SIN pago (fallo: ...). Requiere cobro posterior.
+
+SELECT p.id, p.cantidad, p.total, p.estado_pago,
+       pg.monto AS pago_monto
+  FROM pedidos p
+  LEFT JOIN pagos pg ON pg.pedido_id = p.id
+ ORDER BY p.id;
+-- pedido #2: estado_pago = 'SIN_PAGO', pago_monto = NULL (no se registró el pago)
+
+SELECT stock FROM productos WHERE id = 1;  -- 2 (el descuento SÍ quedó)
+
+
+-- Caso 3: error crítico (stock insuficiente) → ROLLBACK completo
+CALL pr_procesar_pedido_sp(1, 99, FALSE);
+-- ERROR: Stock insuficiente: hay 2 unidades
+
+SELECT COUNT(*) FROM pedidos;   -- sigue siendo 2 (no se creó el pedido #3)
+SELECT stock FROM productos WHERE id = 1;  -- sigue siendo 2
+
+
+-- ── 7D. Ver los tres resultados juntos ───────────────────────────────────────
+SELECT p.id       AS pedido,
+       pr.nombre  AS producto,
+       p.cantidad,
+       p.total,
+       p.estado_pago,
+       COALESCE(pg.monto::TEXT, '-- sin pago --') AS pago
+  FROM pedidos  p
+  JOIN productos pr ON pr.id  = p.prod_id
+  LEFT JOIN pagos pg ON pg.pedido_id = p.id
+ ORDER BY p.id;
+
+/*
+  pedido | producto | cantidad | total  | estado_pago | pago
+  ───────┼──────────┼──────────┼────────┼─────────────┼──────────────
+       1 | Laptop   |        2 |  7000  | CON_PAGO    | 7000.00
+       2 | Laptop   |        1 |  3500  | SIN_PAGO    | -- sin pago --
+
+  Pedido #1 → pago completo
+  Pedido #2 → pedido guardado, stock descontado, pero pago pendiente de cobro
+  Pedido #3 → nunca se creó (ROLLBACK completo por stock insuficiente)
+*/
+
